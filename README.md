@@ -29,6 +29,11 @@ Claude (custom connector) --MCP over HTTPS + OAuth--> your Worker --Bearer--> Sp
 
 New Spotify apps run in development mode: the owner needs Premium, up to 5 allowlisted users, search returns at most 10 results, and several endpoints were removed (browse, artist top tracks, batch "get several", other users' playlists). Playback endpoints need an active Spotify device. **Refresh tokens expire 6 months after you first authorize**, so reconnect the connector about twice a year. Cloudflare's free plan allows 50 subrequests per request, which is why batch tools are capped.
 
+## Known issues
+
+- **Playlists created through the API can come out public** even when `public: false` is sent, and changing it afterwards via the API has no effect (description and name changes do work). This is a Spotify-side behavior seen with dev-mode apps in 2026. `create_playlist` returns a warning when it happens; set the playlist to private in the Spotify app.
+- Dev-mode apps get empty `genres` on artists, so there is no genre breakdown.
+
 ## Setup
 
 1. **Spotify app.** In the [Spotify developer dashboard](https://developer.spotify.com/dashboard) create an app. Redirect URI: `https://<your-worker-url>/callback` (you can add it after you know the URL). Note the client ID and secret.
