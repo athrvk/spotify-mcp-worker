@@ -1,0 +1,18 @@
+# Copy to wrangler.toml (which is gitignored) and fill in the placeholders.
+name = "my-spotify-mcp"            # pick any name; becomes <name>.<your-subdomain>.workers.dev
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
+
+[vars]
+# Public base URL of this Worker, no trailing slash, e.g. https://my-spotify-mcp.<subdomain>.workers.dev
+PUBLIC_URL = "https://REPLACE_ME"
+
+[[kv_namespaces]]
+binding = "OAUTH_KV"
+id = "REPLACE_WITH_KV_NAMESPACE_ID"   # npx wrangler kv namespace create OAUTH_KV
+
+# Secrets (never commit; set with `npx wrangler secret put NAME`):
+#   SPOTIFY_CLIENT_ID
+#   SPOTIFY_CLIENT_SECRET
+#   ALLOWED_SPOTIFY_USER_ID   (your Spotify username/id; only this account may sign in)
