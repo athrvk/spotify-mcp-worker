@@ -144,7 +144,7 @@ export interface TrackLite {
 export function trackLite(t: any, withArt = false): TrackLite | null {
   if (!t || !t.uri) return null;
   const imgs: any[] = t.album?.images ?? [];
-  const art = withArt ? (imgs[1] ?? imgs[0])?.url : undefined;
+  const art = withArt === true ? (imgs[1] ?? imgs[0])?.url : undefined;
   return {
     uri: t.uri,
     name: t.name,
