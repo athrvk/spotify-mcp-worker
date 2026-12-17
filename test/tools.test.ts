@@ -30,8 +30,16 @@ it("get_queue shapes Spotify's response", async () => {
 });
 
 it("reports Spotify errors as tool errors", async () => {
-  vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: { message: "x" } }), { status: 429, headers: { "Retry-After": "7" } }));
+  vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: { message: "x" } }), { status: 429, headers: { "Retry-After": "0" } }));
   const r: any = await (await connect()).callTool({ name: "get_queue", arguments: {} });
   expect(r.isError).toBe(true);
   expect(r.content[0].text).toContain("rate limit");
+});
+
+it("retries a transient 503 and then succeeds", async () => {
+  let n = 0;
+  vi.stubGlobal("fetch", async () => (++n < 3 ? new Response("Turnstile Unavailable", { status: 503 }) : new Response(JSON.stringify({ currently_playing: null, queue: [] }))));
+  const r: any = await (await connect()).callTool({ name: "get_queue", arguments: {} });
+  expect(r.isError).toBeFalsy();
+  expect(n).toBe(3);
 });

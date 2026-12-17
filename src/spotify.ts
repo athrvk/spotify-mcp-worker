@@ -67,9 +67,32 @@ export const refreshAccessToken = (refreshToken: string, id: string, secret: str
 
 /** Thin Spotify Web API client bound to one access token. */
 export class Spotify {
+  private active = 0;
+  private waiters: Array<() => void> = [];
   constructor(private token: string) {}
 
+  /** At most 3 requests in flight per MCP call: Spotify's edge sometimes answers bursts with 503. */
+  private async slot<T>(fn: () => Promise<T>): Promise<T> {
+    while (this.active >= 3) await new Promise<void>((r) => this.waiters.push(r));
+    this.active++;
+    try { return await fn(); } finally { this.active--; this.waiters.shift()?.(); }
+  }
+
+  /** Retries transient 429/502/503/504 a few times with a short backoff. */
   async call<T = any>(method: string, path: string, opts: { query?: Record<string, any>; body?: unknown } = {}): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.slot(() => this.callOnce<T>(method, path, opts));
+      } catch (e) {
+        const transient = e instanceof SpotifyError && [429, 502, 503, 504].includes(e.status);
+        if (!transient || attempt >= 3) throw e;
+        const wait = e instanceof SpotifyError && e.retryAfter ? Math.min(e.retryAfter, 3) * 1000 : 400 * (attempt + 1);
+        await new Promise((r) => setTimeout(r, wait));
+      }
+    }
+  }
+
+  private async callOnce<T = any>(method: string, path: string, opts: { query?: Record<string, any>; body?: unknown } = {}): Promise<T> {
     const url = new URL(API + path);
     for (const [k, v] of Object.entries(opts.query ?? {})) if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
     const res = await fetch(url, {

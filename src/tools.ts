@@ -82,25 +82,24 @@ export function buildServer(accessToken: string): McpServer {
     { limit: z.number().int().min(1).max(50).default(30) },
     async ({ limit }) => (await sp.get("/me/player/recently-played", { limit })).items.map((i: any) => ({ played_at: i.played_at, ...trackLite(i.track) })));
 
-  tool("get_taste_profile", "One-call summary of your taste: top artists and tracks (long and short term), top genres, recent plays, liked-song count.", {}, async () => {
-    const [aLong, aShort, tLong, tShort, recent, liked] = await Promise.all([
-      sp.get("/me/top/artists", { time_range: "long_term", limit: 50 }),
-      sp.get("/me/top/artists", { time_range: "short_term", limit: 20 }),
-      sp.get("/me/top/tracks", { time_range: "long_term", limit: 25 }),
-      sp.get("/me/top/tracks", { time_range: "short_term", limit: 20 }),
-      sp.get("/me/player/recently-played", { limit: 25 }),
-      sp.get("/me/tracks", { limit: 1 }),
-    ]);
+  tool("get_taste_profile", "One-call summary of your taste: top artists and tracks (long and short term), recent plays, liked-song count. Compact 'Artist - Title' strings.", {}, async () => {
+    const line = (t: any) => { const x = trackLite(t); return x ? `${x.artists} - ${x.name}` : null; };
+    const aLong = await sp.get("/me/top/artists", { time_range: "long_term", limit: 40 });
+    const aShort = await sp.get("/me/top/artists", { time_range: "short_term", limit: 25 });
+    const tLong = await sp.get("/me/top/tracks", { time_range: "long_term", limit: 30 });
+    const tShort = await sp.get("/me/top/tracks", { time_range: "short_term", limit: 25 });
+    const recent = await sp.get("/me/player/recently-played", { limit: 25 });
+    const liked = await sp.get("/me/tracks", { limit: 1 });
     const genres = new Map<string, number>();
     for (const a of aLong.items) for (const g of a.genres ?? []) genres.set(g, (genres.get(g) ?? 0) + 1);
     return {
       liked_songs_total: liked.total,
-      top_genres: [...genres].sort((x, y) => y[1] - x[1]).slice(0, 15).map(([g, n]) => ({ genre: g, artists: n })),
-      top_artists_long_term: aLong.items.slice(0, 25).map((a: any) => a.name),
+      ...(genres.size ? { top_genres: [...genres].sort((x, y) => y[1] - x[1]).slice(0, 15).map(([g, n]) => `${g} (${n})`) } : {}),
+      top_artists_long_term: aLong.items.map((a: any) => a.name),
       top_artists_short_term: aShort.items.map((a: any) => a.name),
-      top_tracks_long_term: tLong.items.map(trackLite),
-      top_tracks_short_term: tShort.items.map(trackLite),
-      recently_played: recent.items.map((i: any) => trackLite(i.track)),
+      top_tracks_long_term: tLong.items.map(line).filter(Boolean),
+      top_tracks_short_term: tShort.items.map(line).filter(Boolean),
+      recently_played: recent.items.map((i: any) => line(i.track)).filter(Boolean),
     };
   });
 
