@@ -190,7 +190,8 @@ export function pickMatch(query: string, items: any[], allowVersions = false): R
     const artistOk = !na || norm(c.lite.artists).includes(na) || na.split(" ").every((w) => norm(c.lite.artists).includes(w));
     return { c, titleOk, artistOk };
   });
-  const best = scored.find((s) => s.titleOk && s.artistOk);
+  const exact = scored.filter((s) => s.titleOk && s.artistOk);
+  const best = exact.find((s) => s.c.raw.album?.album_type !== "compilation") ?? exact[0];
   if (best) return { query, match: best.c.lite, confidence: "high", alternatives: pool.filter((p) => p !== best.c).slice(0, 3).map((p) => p.lite) };
   const loose = scored.find((s) => s.artistOk) ?? scored[0];
   if (loose) return { query, match: loose.c.lite, confidence: "low", alternatives: pool.filter((p) => p !== loose.c).slice(0, 3).map((p) => p.lite) };

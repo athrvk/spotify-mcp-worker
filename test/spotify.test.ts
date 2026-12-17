@@ -28,3 +28,11 @@ describe("resolve helpers", () => {
     expect(playlistIdFrom("abc123")).toBe("abc123");
   });
 });
+
+describe("compilations", () => {
+  it("prefers the original album over a compilation copy", () => {
+    const comp = { ...t("Yellow", "Coldplay", "Hits"), album: { name: "Hits", album_type: "compilation" } };
+    const r = pickMatch("Coldplay - Yellow", [comp, t("Yellow", "Coldplay", "Parachutes")]);
+    expect(r.match?.album).toBe("Parachutes");
+  });
+});

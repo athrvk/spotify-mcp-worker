@@ -109,7 +109,9 @@ export function buildServer(accessToken: string): McpServer {
     async ({ limit, offset, added_after }) => {
       const r = await sp.get("/me/tracks", { limit, offset });
       const cut = added_after ? Date.parse(added_after) : 0;
-      return { total: r.total, offset, items: r.items.filter((i: any) => Date.parse(i.added_at) >= cut).map((i: any) => ({ added_at: i.added_at, ...trackLite(i.track) })) };
+      const items = r.items.filter((i: any) => Date.parse(i.added_at) >= cut).map((i: any) => ({ added_at: i.added_at, ...trackLite(i.track) }));
+      // `total` counts every liked song; `matched` is how many on this page pass added_after.
+      return { total: r.total, offset, ...(added_after ? { matched: items.length } : {}), items };
     });
 
   tool("save_to_library", "Like/save tracks, albums etc. to your library by URI.", { uris: uriList }, async ({ uris }) => {
@@ -163,16 +165,31 @@ export function buildServer(accessToken: string): McpServer {
     async ({ playlist, offset, limit }) => {
       const id = playlistIdFrom(playlist);
       const [meta, items] = await Promise.all([sp.get(`/playlists/${id}`, { fields: "id,name,description,public,owner(id,display_name)" }), sp.get(`/playlists/${id}/items`, { offset, limit })]);
+      // Spotify returns the string "null" for an empty description.
+      if (meta.description === "null" || meta.description == null) meta.description = "";
       return { ...meta, total: items.total, offset, tracks: items.items.map(entryTrack).filter(Boolean) };
     });
 
   tool("create_playlist", "Create a playlist (private by default).", { name: z.string().min(1), description: z.string().optional(), public: z.boolean().default(false) },
     async (a) => {
       const p = await sp.call("POST", "/me/playlists", { body: { name: a.name, description: a.description, public: a.public } });
-      const warning = a.public === false && p.public !== false
-        ? "Spotify created this playlist as PUBLIC even though private was requested (a known quirk of its 2026 API). Make it private in the Spotify app."
-        : undefined;
-      return { id: p.id, uri: p.uri, url: p.external_urls?.spotify, public: p.public, ...(warning ? { warning } : {}) };
+      let isPublic: boolean | undefined = p.public;
+      let warning: string | undefined;
+      if (a.public === false) {
+        // The create response can claim private while the playlist is public, so read it back and fix it.
+        try {
+          const read = async () => (await sp.get(`/playlists/${p.id}`, { fields: "public" })).public;
+          isPublic = await read();
+          if (isPublic !== false) {
+            await sp.call("PUT", `/playlists/${p.id}`, { body: { public: false } });
+            isPublic = await read();
+          }
+          if (isPublic !== false) warning = "Spotify still reports this playlist as PUBLIC even though private was requested (a known quirk of its 2026 API). Make it private in the Spotify app.";
+        } catch {
+          warning = "The playlist was created, but its privacy could not be verified. Check it in the Spotify app.";
+        }
+      }
+      return { id: p.id, uri: p.uri, url: p.external_urls?.spotify, public: isPublic, ...(warning ? { warning } : {}) };
     }, false);
 
   tool("update_playlist", "Rename a playlist or change its description / privacy.", { playlist: z.string(), name: z.string().optional(), description: z.string().optional(), public: z.boolean().optional() },

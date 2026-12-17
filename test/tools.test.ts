@@ -43,3 +43,34 @@ it("retries a transient 503 and then succeeds", async () => {
   expect(r.isError).toBeFalsy();
   expect(n).toBe(3);
 });
+
+const playlistStub = (state: { public: boolean }, log: string[]) => async (url: any, init: any = {}) => {
+  const method = init.method ?? "GET";
+  log.push(method);
+  if (method === "POST") return new Response(JSON.stringify({ id: "p1", uri: "spotify:playlist:p1", public: false }));
+  if (method === "PUT") { state.public = JSON.parse(init.body).public; return new Response(null, { status: 200 }); }
+  if (String(url).includes("/items")) return new Response(JSON.stringify({ total: 0, items: [] }));
+  return new Response(JSON.stringify({ id: "p1", name: "n", description: "null", public: state.public }));
+};
+const call = async (name: string, args: Record<string, unknown>) =>
+  JSON.parse(((await (await connect()).callTool({ name, arguments: args })) as any).content[0].text);
+
+it("create_playlist re-checks privacy and makes a public one private", async () => {
+  const log: string[] = [];
+  vi.stubGlobal("fetch", playlistStub({ public: true }, log));
+  const j = await call("create_playlist", { name: "n" });
+  expect(log).toContain("PUT");
+  expect(j.public).toBe(false);
+  expect(j.warning).toBeUndefined();
+});
+
+it("get_playlist turns Spotify's \"null\" description into an empty string", async () => {
+  vi.stubGlobal("fetch", playlistStub({ public: false }, []));
+  expect((await call("get_playlist", { playlist: "p1" })).description).toBe("");
+});
+
+it("list_liked_songs says how many matched added_after", async () => {
+  const item = (d: string) => ({ added_at: d, track: { uri: "spotify:track:a", name: "A", artists: [], album: {} } });
+  vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ total: 2, items: [item("2026-05-01T00:00:00Z"), item("2025-01-01T00:00:00Z")] })));
+  expect((await call("list_liked_songs", { added_after: "2026-01-01" })).matched).toBe(1);
+});
