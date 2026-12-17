@@ -169,7 +169,10 @@ export function buildServer(accessToken: string): McpServer {
   tool("create_playlist", "Create a playlist (private by default).", { name: z.string().min(1), description: z.string().optional(), public: z.boolean().default(false) },
     async (a) => {
       const p = await sp.call("POST", "/me/playlists", { body: { name: a.name, description: a.description, public: a.public } });
-      return { id: p.id, uri: p.uri, url: p.external_urls?.spotify };
+      const warning = a.public === false && p.public !== false
+        ? "Spotify created this playlist as PUBLIC even though private was requested (a known quirk of its 2026 API). Make it private in the Spotify app."
+        : undefined;
+      return { id: p.id, uri: p.uri, url: p.external_urls?.spotify, public: p.public, ...(warning ? { warning } : {}) };
     }, false);
 
   tool("update_playlist", "Rename a playlist or change its description / privacy.", { playlist: z.string(), name: z.string().optional(), description: z.string().optional(), public: z.boolean().optional() },
