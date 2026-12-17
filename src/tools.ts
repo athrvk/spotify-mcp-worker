@@ -27,7 +27,7 @@ export function buildServer(accessToken: string): McpServer {
       ? {
           is_playing: s.is_playing,
           progress_ms: s.progress_ms,
-          track: trackLite(s.item),
+          track: trackLite(s.item, true),
           device: s.device ? { id: s.device.id, name: s.device.name, type: s.device.type, volume: s.device.volume_percent } : undefined,
           shuffle: s.shuffle_state,
           repeat: s.repeat_state,
@@ -41,7 +41,7 @@ export function buildServer(accessToken: string): McpServer {
 
   tool("get_queue", "The current track plus the upcoming queue.", {}, async () => {
     const q = await sp.get("/me/player/queue");
-    return { now_playing: trackLite(q?.currently_playing), up_next: (q?.queue ?? []).slice(0, 30).map(trackLite).filter(Boolean) };
+    return { now_playing: trackLite(q?.currently_playing, true), up_next: (q?.queue ?? []).slice(0, 30).map(trackLite).filter(Boolean) };
   });
 
   tool("add_to_queue", "Add a track to the end of the playback queue (needs an active device).",

@@ -137,16 +137,21 @@ export interface TrackLite {
   artists: string;
   album: string;
   duration_ms: number;
+  /** Album cover URL (~300px). Only set when requested. */
+  art?: string;
 }
 
-export function trackLite(t: any): TrackLite | null {
+export function trackLite(t: any, withArt = false): TrackLite | null {
   if (!t || !t.uri) return null;
+  const imgs: any[] = t.album?.images ?? [];
+  const art = withArt ? (imgs[1] ?? imgs[0])?.url : undefined;
   return {
     uri: t.uri,
     name: t.name,
     artists: (t.artists ?? []).map((a: any) => a.name).join(", "),
     album: t.album?.name ?? "",
     duration_ms: t.duration_ms ?? 0,
+    ...(art ? { art } : {}),
   };
 }
 
