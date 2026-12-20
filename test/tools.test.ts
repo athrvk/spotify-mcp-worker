@@ -74,3 +74,31 @@ it("list_liked_songs says how many matched added_after", async () => {
   vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ total: 2, items: [item("2026-05-01T00:00:00Z"), item("2025-01-01T00:00:00Z")] })));
   expect((await call("list_liked_songs", { added_after: "2026-01-01" })).matched).toBe(1);
 });
+
+it("wakes an idle device and retries when nothing is active", async () => {
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", async (url: any, init: any) => {
+    const u = new URL(String(url));
+    calls.push(`${init?.method ?? "GET"} ${u.pathname}`);
+    if (u.pathname === "/v1/me/player/devices") return new Response(JSON.stringify({ devices: [{ id: "d1", name: "Phone", is_active: false, is_restricted: false }] }));
+    if (u.pathname === "/v1/me/player" && init?.method === "PUT") return new Response(null, { status: 204 });
+    if (u.pathname === "/v1/me/player/play") {
+      return calls.filter((c) => c.endsWith("/play")).length === 1
+        ? new Response(JSON.stringify({ error: { message: "Player command failed: No active device found" } }), { status: 404 })
+        : new Response(null, { status: 204 });
+    }
+    return new Response("{}", { status: 500 });
+  });
+  const r: any = await (await connect()).callTool({ name: "playback_control", arguments: { action: "play" } });
+  expect(r.isError).toBeFalsy();
+  expect(JSON.parse(r.content[0].text).woke_device).toBe("Phone");
+  expect(calls).toContain("PUT /v1/me/player");
+});
+
+it("says to open Spotify when no device is online", async () => {
+  vi.stubGlobal("fetch", async (url: any) =>
+    String(url).includes("/devices") ? new Response(JSON.stringify({ devices: [] })) : new Response(JSON.stringify({ error: { message: "No active device" } }), { status: 404 }));
+  const r: any = await (await connect()).callTool({ name: "playback_control", arguments: { action: "play" } });
+  expect(r.isError).toBe(true);
+  expect(r.content[0].text).toContain("Open Spotify");
+});

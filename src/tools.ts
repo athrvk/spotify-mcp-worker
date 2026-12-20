@@ -12,6 +12,33 @@ const uriList = z.array(z.string().regex(/^spotify:(track|album|artist|show|epis
 const trackUris = z.array(z.string().regex(/^spotify:(track|episode):[A-Za-z0-9]+$/)).min(1).max(200);
 const range = z.enum(["short_term", "medium_term", "long_term"]).default("medium_term").describe("short=~4 weeks, medium=~6 months, long=~1 year+");
 
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Runs a player command. Spotify answers 404 when no device is active; in that case we look for an
+ * online-but-idle device, transfer playback to it (without starting anything), and retry once.
+ */
+export async function withDevice<T>(sp: Spotify, fn: () => Promise<T>): Promise<{ result: T; woke?: string }> {
+  try {
+    return { result: await fn() };
+  } catch (e) {
+    if (!(e instanceof SpotifyError) || e.status !== 404) throw e;
+    const devices: any[] = ((await sp.get("/me/player/devices"))?.devices ?? []).filter((d: any) => !d.is_restricted && d.id);
+    if (!devices.length) throw new Error("No Spotify device is online. Open Spotify on your phone, computer or speaker, then try again.");
+    const target = devices.find((d) => d.is_active) ?? devices[0];
+    await sp.call("PUT", "/me/player", { body: { device_ids: [target.id], play: false } });
+    await sleep(800);
+    try {
+      return { result: await fn(), woke: target.name };
+    } catch (e2) {
+      if (e2 instanceof SpotifyError && e2.status === 404)
+        throw new Error(`Found "${target.name}" but could not wake it. Open Spotify on that device and try again.`);
+      throw e2;
+    }
+  }
+}
+
 export function buildServer(accessToken: string): McpServer {
   const sp = new Spotify(accessToken);
   const server = new McpServer({ name: "spotify-mcp-worker", version: "0.1.0" });
@@ -46,7 +73,10 @@ export function buildServer(accessToken: string): McpServer {
 
   tool("add_to_queue", "Add a track to the end of the playback queue (needs an active device).",
     { uri: z.string().regex(/^spotify:(track|episode):[A-Za-z0-9]+$/) },
-    async ({ uri }) => { await sp.call("POST", "/me/player/queue", { query: { uri } }); return { queued: uri }; }, false);
+    async ({ uri }) => {
+      const { woke } = await withDevice(sp, () => sp.call("POST", "/me/player/queue", { query: { uri } }));
+      return { queued: uri, ...(woke ? { woke_device: woke } : {}) };
+    }, false);
 
   tool("playback_control", "Control playback: play (optionally a uri/context), pause, next, previous, or toggle shuffle.",
     {
@@ -57,11 +87,17 @@ export function buildServer(accessToken: string): McpServer {
     },
     async ({ action, context_uri, track_uris, device_id }) => {
       const q = { device_id };
-      if (action === "play") await sp.call("PUT", "/me/player/play", { query: q, body: context_uri || track_uris ? { context_uri, uris: track_uris } : undefined });
-      else if (action === "pause") await sp.call("PUT", "/me/player/pause", { query: q });
-      else if (action === "next") await sp.call("POST", "/me/player/next", { query: q });
-      else if (action === "previous") await sp.call("POST", "/me/player/previous", { query: q });
-      else await sp.call("PUT", "/me/player/shuffle", { query: { state: action === "shuffle_on", device_id } });
+      const run = () => {
+        if (action === "play") return sp.call("PUT", "/me/player/play", { query: q, body: context_uri || track_uris ? { context_uri, uris: track_uris } : undefined });
+        if (action === "pause") return sp.call("PUT", "/me/player/pause", { query: q });
+        if (action === "next") return sp.call("POST", "/me/player/next", { query: q });
+        if (action === "previous") return sp.call("POST", "/me/player/previous", { query: q });
+        return sp.call("PUT", "/me/player/shuffle", { query: { state: action === "shuffle_on", device_id } });
+      };
+      // Pausing needs no device wake-up: if nothing is active, nothing is playing.
+      if (action === "pause" || device_id) { await run(); return { ok: true, action }; }
+      const { woke } = await withDevice(sp, run);
+      if (woke) return { ok: true, action, woke_device: woke };
       return { ok: true, action };
     }, false);
 
