@@ -82,6 +82,7 @@ it("wakes an idle device and retries when nothing is active", async () => {
     calls.push(`${init?.method ?? "GET"} ${u.pathname}`);
     if (u.pathname === "/v1/me/player/devices") return new Response(JSON.stringify({ devices: [{ id: "d1", name: "Phone", is_active: false, is_restricted: false }] }));
     if (u.pathname === "/v1/me/player" && init?.method === "PUT") return new Response(null, { status: 204 });
+    if (u.pathname === "/v1/me/player") return new Response(JSON.stringify({ is_playing: true, device: { id: "d1", name: "Phone" } }));
     if (u.pathname === "/v1/me/player/play") {
       return calls.filter((c) => c.endsWith("/play")).length === 1
         ? new Response(JSON.stringify({ error: { message: "Player command failed: No active device found" } }), { status: 404 })
@@ -113,6 +114,8 @@ it("starts the last played track when there is nothing to resume", async () => {
       return body?.uris ? new Response(null, { status: 204 }) : new Response(JSON.stringify({ error: { message: "Player command failed: Restriction violated" } }), { status: 403 });
     }
     if (u.pathname === "/v1/me/player/recently-played") return new Response(JSON.stringify({ items: [{ track: { uri: "spotify:track:abc", name: "Song" } }] }));
+    if (u.pathname === "/v1/me/player/devices") return new Response(JSON.stringify({ devices: [{ id: "d1", name: "Phone", is_active: true }] }));
+    if (u.pathname === "/v1/me/player") return new Response(JSON.stringify({ is_playing: calls.filter((c) => c === "PUT /v1/me/player/play").length >= 2, device: { id: "d1", name: "Phone" } }));
     return new Response("{}", { status: 500 });
   });
   const r: any = await (await connect()).callTool({ name: "playback_control", arguments: { action: "play" } });
@@ -124,4 +127,19 @@ it("treats pause with nothing playing as success", async () => {
   vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: { message: "Player command failed: Restriction violated" } }), { status: 403 }));
   const r: any = await (await connect()).callTool({ name: "playback_control", arguments: { action: "pause" } });
   expect(r.isError).toBeFalsy();
+});
+
+it("falls back to another device when the active one ignores play", async () => {
+  let playedOn = "";
+  vi.stubGlobal("fetch", async (url: any, init: any) => {
+    const u = new URL(String(url));
+    if (u.pathname === "/v1/me/player/play") { playedOn = u.searchParams.get("device_id") ?? ""; return new Response(null, { status: 204 }); }
+    if (u.pathname === "/v1/me/player/recently-played") return new Response(JSON.stringify({ items: [{ track: { uri: "spotify:track:abc", name: "Song" } }] }));
+    if (u.pathname === "/v1/me/player/devices") return new Response(JSON.stringify({ devices: [{ id: "stale", name: "Old PC", is_active: true }, { id: "good", name: "Speaker" }] }));
+    if (u.pathname === "/v1/me/player") return new Response(JSON.stringify({ is_playing: playedOn === "good", device: { id: playedOn === "good" ? "good" : "stale", name: "x" } }));
+    return new Response("{}", { status: 500 });
+  });
+  const r: any = await (await connect()).callTool({ name: "playback_control", arguments: { action: "play", track_uris: ["spotify:track:abc"] } });
+  expect(r.isError).toBeFalsy();
+  expect(JSON.parse(r.content[0].text).device).toBe("Speaker");
 });

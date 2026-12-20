@@ -103,23 +103,57 @@ export function buildServer(accessToken: string): McpServer {
         return sp.call("PUT", "/me/player/shuffle", { query: { state: action === "shuffle_on", device_id } });
       };
       const restricted = (e: unknown) => e instanceof SpotifyError && e.status === 403 && /isn't possible right now/.test(e.message);
-      // Spotify answers "Restriction violated" when a command makes no sense in the current state.
+      const hasContent = !!(context_uri || track_uris);
+
+      // "play" is verified: Spotify can accept the command while a stale device ignores it, so we
+      // check that playback actually started and otherwise try the other online devices.
+      const playVerified = async (): Promise<Record<string, unknown>> => {
+        const started = async () => { await sleep(1200); const st = await sp.get("/me/player").catch(() => null); return st?.is_playing ? st : null; };
+        const content = hasContent ? { context_uri, uris: track_uris } : undefined;
+        let note: string | undefined;
+        let woke: string | undefined;
+        try {
+          const r = await withDevice(sp, run);
+          woke = r.woke;
+          if (await started()) return { ok: true, action, ...(woke ? { woke_device: woke } : {}) };
+        } catch (e) {
+          if (!restricted(e)) throw e;
+        }
+        // Nothing started. Without explicit content, fall back to the last played track.
+        let body: unknown = content;
+        if (!body) {
+          const last = (await sp.get("/me/player/recently-played", { limit: 1 })).items?.[0]?.track;
+          if (last?.uri) { body = { uris: [last.uri] }; note = `Nothing was loaded to resume, so started your last played track: ${last.name}.`; }
+        }
+        const state = await sp.get("/me/player").catch(() => null);
+        const failedId = state?.device?.id;
+        const devices: any[] = ((await sp.get("/me/player/devices"))?.devices ?? []).filter((d: any) => !d.is_restricted && d.id);
+        // Current device first (with the fallback body), then every other online device.
+        const order = [...devices.filter((d) => d.id === failedId), ...devices.filter((d) => d.id !== failedId)];
+        for (const d of order) {
+          try {
+            await sp.call("PUT", "/me/player/play", { query: { device_id: d.id }, body });
+            if (await started()) {
+              const moved = d.id !== failedId && failedId ? ` ("${state?.device?.name}" did not respond, so it played on "${d.name}")` : "";
+              return { ok: true, action, device: d.name, ...(note ? { note: note + moved } : moved ? { note: moved.trim() } : {}) };
+            }
+          } catch (e) {
+            if (!(e instanceof SpotifyError) || ![403, 404].includes(e.status)) throw e;
+          }
+        }
+        if (!devices.length) throw new Error("No Spotify device is online. Open Spotify on your phone, computer or speaker, then try again.");
+        throw new Error("Spotify accepted the command but nothing started playing on any online device. Open Spotify on the device you want to use and try again.");
+      };
+
       const attempt = async (): Promise<Record<string, unknown>> => {
+        if (action === "play" && !device_id) return playVerified();
         try {
           // Pausing needs no device wake-up: if nothing is active, nothing is playing.
           if (action === "pause" || device_id) { await run(); return { ok: true, action }; }
           const { woke } = await withDevice(sp, run);
           return { ok: true, action, ...(woke ? { woke_device: woke } : {}) };
         } catch (e) {
-          if (!restricted(e)) throw e;
-          if (action === "pause") return { ok: true, action, note: "Nothing was playing." };
-          if (action === "play" && !context_uri && !track_uris) {
-            // Nothing is loaded to resume: start the most recently played track instead.
-            const last = (await sp.get("/me/player/recently-played", { limit: 1 })).items?.[0]?.track;
-            if (!last?.uri) throw e;
-            await sp.call("PUT", "/me/player/play", { query: q, body: { uris: [last.uri] } });
-            return { ok: true, action, note: `Nothing was loaded to resume, so started your last played track: ${last.name}.` };
-          }
+          if (restricted(e) && action === "pause") return { ok: true, action, note: "Nothing was playing." };
           throw e;
         }
       };
