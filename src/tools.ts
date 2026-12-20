@@ -45,7 +45,15 @@ export function buildServer(accessToken: string): McpServer {
 
   function tool<S extends z.ZodRawShape>(name: string, description: string, shape: S, fn: (a: z.infer<z.ZodObject<S>>) => Promise<unknown>, readOnly = true) {
     server.registerTool(name, { description, inputSchema: shape, annotations: { readOnlyHint: readOnly } }, (async (a: any) => {
-      try { return out(await fn(a)); } catch (e) { return fail(e); }
+      const t0 = Date.now();
+      try {
+        const r = out(await fn(a));
+        console.log(JSON.stringify({ tool: name, ok: true, ms: Date.now() - t0 }));
+        return r;
+      } catch (e) {
+        console.log(JSON.stringify({ tool: name, ok: false, ms: Date.now() - t0, error: e instanceof Error ? e.message : String(e) }));
+        return fail(e);
+      }
     }) as any);
   }
 

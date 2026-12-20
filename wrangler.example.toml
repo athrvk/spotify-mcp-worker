@@ -4,6 +4,9 @@ main = "src/index.ts"
 compatibility_date = "2026-12-01"
 compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
 
+[observability]
+enabled = true   # Workers Logs: one JSON line per tool call (name, ms, error text; no arguments or tokens)
+
 [vars]
 # Public base URL of this Worker, no trailing slash, e.g. https://my-spotify-mcp.<subdomain>.workers.dev
 PUBLIC_URL = "https://REPLACE_ME"
