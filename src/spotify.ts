@@ -124,6 +124,7 @@ function safeJson(t: string): any {
 function explain(status: number, msg: string, retry?: number) {
   if (status === 429) return `Spotify rate limit hit; retry in ${retry ?? "a few"}s.`;
   if (status === 401) return "Spotify token expired or revoked; reconnect the connector.";
+  if (status === 403 && /restriction/i.test(msg)) return "Spotify says that command isn't possible right now (nothing loaded to resume, or the player is already in that state).";
   if (status === 403) return `Spotify refused this call (${msg}). Dev-mode apps cannot use some endpoints.`;
   if (status === 404 && /device/i.test(msg)) return "No active Spotify device. Open Spotify somewhere and start playback first.";
   return `Spotify ${status}: ${msg}`;

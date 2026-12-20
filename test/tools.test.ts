@@ -102,3 +102,26 @@ it("says to open Spotify when no device is online", async () => {
   expect(r.isError).toBe(true);
   expect(r.content[0].text).toContain("Open Spotify");
 });
+
+it("starts the last played track when there is nothing to resume", async () => {
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", async (url: any, init: any) => {
+    const u = new URL(String(url));
+    calls.push(`${init?.method ?? "GET"} ${u.pathname}`);
+    if (u.pathname === "/v1/me/player/play") {
+      const body = init?.body ? JSON.parse(init.body) : undefined;
+      return body?.uris ? new Response(null, { status: 204 }) : new Response(JSON.stringify({ error: { message: "Player command failed: Restriction violated" } }), { status: 403 });
+    }
+    if (u.pathname === "/v1/me/player/recently-played") return new Response(JSON.stringify({ items: [{ track: { uri: "spotify:track:abc", name: "Song" } }] }));
+    return new Response("{}", { status: 500 });
+  });
+  const r: any = await (await connect()).callTool({ name: "playback_control", arguments: { action: "play" } });
+  expect(r.isError).toBeFalsy();
+  expect(JSON.parse(r.content[0].text).note).toContain("Song");
+});
+
+it("treats pause with nothing playing as success", async () => {
+  vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: { message: "Player command failed: Restriction violated" } }), { status: 403 }));
+  const r: any = await (await connect()).callTool({ name: "playback_control", arguments: { action: "pause" } });
+  expect(r.isError).toBeFalsy();
+});

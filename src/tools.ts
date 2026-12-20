@@ -48,10 +48,10 @@ export function buildServer(accessToken: string): McpServer {
       const t0 = Date.now();
       try {
         const r = out(await fn(a));
-        console.log(JSON.stringify({ tool: name, ok: true, ms: Date.now() - t0 }));
+        console.log(JSON.stringify({ tool: name, ...(a?.action ? { action: a.action } : {}), ok: true, ms: Date.now() - t0 }));
         return r;
       } catch (e) {
-        console.log(JSON.stringify({ tool: name, ok: false, ms: Date.now() - t0, error: e instanceof Error ? e.message : String(e) }));
+        console.log(JSON.stringify({ tool: name, ...(a?.action ? { action: a.action } : {}), ok: false, ms: Date.now() - t0, error: e instanceof Error ? e.message : String(e) }));
         return fail(e);
       }
     }) as any);
@@ -102,11 +102,28 @@ export function buildServer(accessToken: string): McpServer {
         if (action === "previous") return sp.call("POST", "/me/player/previous", { query: q });
         return sp.call("PUT", "/me/player/shuffle", { query: { state: action === "shuffle_on", device_id } });
       };
-      // Pausing needs no device wake-up: if nothing is active, nothing is playing.
-      if (action === "pause" || device_id) { await run(); return { ok: true, action }; }
-      const { woke } = await withDevice(sp, run);
-      if (woke) return { ok: true, action, woke_device: woke };
-      return { ok: true, action };
+      const restricted = (e: unknown) => e instanceof SpotifyError && e.status === 403 && /isn't possible right now/.test(e.message);
+      // Spotify answers "Restriction violated" when a command makes no sense in the current state.
+      const attempt = async (): Promise<Record<string, unknown>> => {
+        try {
+          // Pausing needs no device wake-up: if nothing is active, nothing is playing.
+          if (action === "pause" || device_id) { await run(); return { ok: true, action }; }
+          const { woke } = await withDevice(sp, run);
+          return { ok: true, action, ...(woke ? { woke_device: woke } : {}) };
+        } catch (e) {
+          if (!restricted(e)) throw e;
+          if (action === "pause") return { ok: true, action, note: "Nothing was playing." };
+          if (action === "play" && !context_uri && !track_uris) {
+            // Nothing is loaded to resume: start the most recently played track instead.
+            const last = (await sp.get("/me/player/recently-played", { limit: 1 })).items?.[0]?.track;
+            if (!last?.uri) throw e;
+            await sp.call("PUT", "/me/player/play", { query: q, body: { uris: [last.uri] } });
+            return { ok: true, action, note: `Nothing was loaded to resume, so started your last played track: ${last.name}.` };
+          }
+          throw e;
+        }
+      };
+      return await attempt();
     }, false);
 
   tool("list_devices", "Spotify Connect devices that can play right now.", {}, async () =>
